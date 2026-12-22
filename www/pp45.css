@@ -1,0 +1,58 @@
+/* New module styles are scoped to protect the original coursework. */
+.p45 {
+  --ink: #183950; --sub: #536c7b; --line: #d7e1e6; --teal: #096e65;
+  --tint: #f1f7f8; color: var(--ink); max-width: 1480px;
+  margin: 0 auto 3rem; font-size: 14px; line-height: 1.5;
+}
+.p45-heading { padding: 16px 0 19px; }
+.p45-heading h2 { margin: 5px 0 7px; font-size: clamp(24px, 2.2vw, 33px); font-weight: 600; letter-spacing: -.6px; }
+.p45-heading p, .p45-hint, .p45 .help-block { color: var(--sub); margin-bottom: 0; }
+.p45-label { color: var(--teal); font-size: 11px; text-transform: uppercase; font-weight: 700; letter-spacing: 1.45px; }
+.p45-columns { display: grid; grid-template-columns: minmax(350px, 38fr) minmax(0, 62fr); gap: 24px; align-items: start; }
+.p45-inputs { padding: 18px 19px; background: #f6f9fa; border: 1px solid var(--line); border-radius: 9px; min-width: 0; }
+.p45-results, .p45-duo > * { min-width: 0; }
+.p45 .shiny-input-container:not(.shiny-input-container-inline) { width: 100%; max-width: 100%; }
+.p45 .form-control { border-color: #c6d5dd; box-shadow: none; font-size: 14px; color: var(--ink); }
+.p45 .form-control:focus, .p45-grid input:focus { background: #f2fffc; outline: 2px solid var(--teal); outline-offset: -2px; }
+.p45 input[type=radio] { accent-color: var(--teal); }
+.p45 .control-label { font-size: 13px; }
+.p45 .help-block, .p45-hint { font-size: 13px; margin: 5px 0 12px; }
+.p45-duo { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: end; gap: 12px; }
+.p45 h4 { font-weight: 600; font-size: 16px; margin: 18px 0 10px; line-height: 1.3; }
+.p45-inputs > h4:first-child, .p45-inputs > .p45-grid:first-child h4 { margin-top: 0; }
+.p45-summary { background: #e6f5f1; color: #10594f; font-size: 16px; font-weight: 500; border-left: 4px solid var(--teal); padding: 15px 17px; border-radius: 4px; overflow-wrap: anywhere; }
+.p45-warning { background: #fff3dd; color: #874309; border-left: 4px solid #d8881f; padding: 16px; border-radius: 4px; }
+.p45-warning p { margin: 5px 0 0; }
+.p45-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 15px 0; }
+.p45-metrics > div { border: 1px solid var(--line); border-radius: 7px; padding: 12px 13px; }
+.p45-metrics span { display: block; font-size: 12px; font-weight: 600; color: var(--sub); }
+.p45-metrics strong { font-size: clamp(16px, 1.55vw, 22px); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.p45 .p45-export { color: var(--teal); border: 1px solid #a7c6c0; font-weight: 600; font-size: 13px; margin-bottom: 9px; }
+.p45-chart { margin-top: 5px; overflow: hidden; }
+.p45-grid-box, .p45-scroll { overflow: auto; max-height: 410px; background: #fff; border: 1px solid var(--line); border-radius: 6px; }
+.p45-grid table, .p45-table { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
+.p45-grid input { background: #fff; padding: 8px 7px; width: 100%; min-width: 55px; border: 0; text-align: right; font-size: 13px; }
+.p45-grid td:first-child input { min-width: 82px; text-align: left; font-weight: 500; }
+.p45-grid td, .p45-grid th { padding: 0; border-right: 1px solid #e0e9ed; border-bottom: 1px solid #e0e9ed; }
+.p45-grid th, .p45-grid th input { font-weight: 600; background: #e3edf0; text-align: center; font-size: 12px; }
+.p45-grid th { padding: 7px; }
+.p45-grid th input { padding: 0; }
+.p45-grid th, .p45-table th { position: sticky; top: 0; z-index: 1; }
+.p45-grid-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 16px; }
+.p45-grid-buttons button { font-size: 12px; padding: 5px 8px; font-weight: 600; border: 1px solid #ccdae1; border-radius: 4px; color: var(--teal); background: #fff; }
+.p45-grid-buttons button:last-child { margin-left: auto; color: var(--sub); }
+.p45-grid-buttons button:hover, .p45 .p45-export:hover { background: #e4f2f0; }
+.p45-table th, .p45-table td { white-space: nowrap; padding: 9px 12px; font-size: 13px; text-align: right; border-bottom: 1px solid #e4ebee; }
+.p45-table th:first-child, .p45-table td:first-child { text-align: left; }
+.p45-table th { background: #e8f0f3; color: #254c62; }
+.p45-table tr:nth-child(even) { background: #f8fafb; }
+.p45-table .p45-mark { color: #095c50; background: #d7f2e9; font-weight: 700; }
+.p45-section { margin: 18px 0 21px; }
+@media (max-width: 900px) {
+  .p45-columns { grid-template-columns: minmax(0,1fr); gap: 18px; }
+  .p45-inputs { padding: 14px; }
+}
+@media (max-width: 490px) {
+  .p45-metrics { grid-template-columns: 1fr; gap: 6px; }
+  .p45-metrics > div { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; }
+}

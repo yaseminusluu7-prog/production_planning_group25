@@ -1504,7 +1504,28 @@
   },
   "files": {
     "app.R": {
-      "checksum": "ea2f5bd7b4f36479d822ac9140d99f33"
+      "checksum": "3208f5f6cba63f612d958f5f36f1a8e0"
+    },
+    "examples/assignment_45/abc_items.csv": {
+      "checksum": "a4646a071df9f9fc1e9367ffe33036c1"
+    },
+    "examples/assignment_45/discount_items.csv": {
+      "checksum": "b69aacf36bb6d1d396d7e14d34fafedb"
+    },
+    "examples/assignment_45/discrete_demand.csv": {
+      "checksum": "1f51b7c465f869d32a51c3971d5b45e9"
+    },
+    "examples/assignment_45/eoq_items.csv": {
+      "checksum": "ec0b20f1aaab953710b53b895dc379ba"
+    },
+    "examples/assignment_45/epq_items.csv": {
+      "checksum": "71364dbe5022fc997a29aec2e3ae3b69"
+    },
+    "examples/assignment_45/newsvendor_items.csv": {
+      "checksum": "d47de5dbda97fd2d7060aceb09ca445a"
+    },
+    "examples/assignment_45/price_breaks.csv": {
+      "checksum": "2f0553d0d7a2d93e6100d93371854d76"
     },
     "R/ap_disaggregation.R": {
       "checksum": "b7617914fda57a54ecc98e10202f8045"
@@ -1524,11 +1545,29 @@
     "R/box_jenkins_forecasting.R": {
       "checksum": "c49ac982f5ff02e8d3c343cc20a8e9b6"
     },
+    "R/facility_layout.R": {
+      "checksum": "6142200089db1b36db736b53918553fb"
+    },
+    "R/facility_location.R": {
+      "checksum": "7fa05422716b9406f458becb6b43d49a"
+    },
     "R/forecasting_helpers.R": {
       "checksum": "f67a217f467f48c44ce3e24742479757"
     },
-    "R/learning_curve.R": {
-      "checksum": "9b20a6e9c563a628f70a59d1d89a1f05"
+    "R/inventory_lots.R": {
+      "checksum": "8d6e75d3df65b53ddf69421ae9ed4ee5"
+    },
+    "R/inventory_models.R": {
+      "checksum": "f2255502a6d84228e1010649a51e1152"
+    },
+    "R/inventory_newsvendor.R": {
+      "checksum": "590d1b95ee781b4c7826f0633566913f"
+    },
+    "R/inventory_planning.R": {
+      "checksum": "bdbd683062058430e2408677e3a48783"
+    },
+    "R/pp45_helpers.R": {
+      "checksum": "6c2746478e721b8eac6073044562b301"
     },
     "R/stationary_forecasting.R": {
       "checksum": "4a08fecd83ca01b9b0ec449fea1b3d36"
@@ -1537,7 +1576,16 @@
       "checksum": "fcfab34503b98196d6448392aa544926"
     },
     "README.md": {
-      "checksum": "b080e1275a9fc5c9523dcc678507e8ef"
+      "checksum": "b5ec0626d98e41ea37b10f3af8f7cd5e"
+    },
+    "tests/check.R": {
+      "checksum": "24d0fc59fd6afd12826630c286568868"
+    },
+    "www/pp45-grid.js": {
+      "checksum": "43f9883a3eedb93087b83e322f404454"
+    },
+    "www/pp45.css": {
+      "checksum": "a2aee52c2920fdf83a27bc1b104dcc97"
     }
   },
   "users": null

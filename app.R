@@ -5,9 +5,11 @@ library(readxl)
 # Define Main UI with Common Menus
 ui <- navbarPage(
   title = "Production Planning",
-  
-  # Assignment 1: Learning Curve
-  tabPanel("Learning Curve", learning_curve_ui("learning_curve")),
+  collapsible = TRUE,
+  header = tags$head(
+    tags$link(rel = "stylesheet", href = "pp45.css"),
+    tags$script(src = "pp45-grid.js")
+  ),
   
   # Assignment 2: Forecasting Menu
   navbarMenu(
@@ -24,13 +26,15 @@ ui <- navbarPage(
     tabPanel("Linear Programming", ap_lp_ui("ap_lp")),
     tabPanel("Transportation Method", ap_transportation_ui("ap_transportation")),
     tabPanel("Disaggregation", ap_disaggregation_ui("ap_disaggregation"))
-  )
+  ),
+
+  # Assignments 4 and 5
+  facility_layout_ui("facility_layout"),
+  facility_location_ui("facility_location"),
+  inventory_planning_ui("inventory")
 )
 
 server <- function(input, output, session) {
-  # Assignment 1 Server
-  learning_curve_server("learning_curve")
-  
   # Assignment 2 Servers
   stationary_server("stationary")
   trend_seasonal_server("trend_seasonal")
@@ -41,6 +45,11 @@ server <- function(input, output, session) {
   ap_lp_server("ap_lp")
   ap_transportation_server("ap_transportation")
   ap_disaggregation_server("ap_disaggregation")
+
+  # Assignments 4 and 5
+  facility_layout_server("facility_layout")
+  facility_location_server("facility_location")
+  inventory_planning_server("inventory")
 }
 
 shinyApp(ui, server)

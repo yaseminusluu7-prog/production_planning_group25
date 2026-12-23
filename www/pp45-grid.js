@@ -92,4 +92,6 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();
   if (window.jQuery) window.jQuery(document).on("shiny:connected", start);
+  // Tables created later by renderUI (aggregate planning data) are set up when they appear.
+  new MutationObserver(start).observe(document.documentElement, {childList: true, subtree: true});
 })();

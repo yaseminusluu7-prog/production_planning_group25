@@ -8,6 +8,7 @@ trend_seasonal_ui <- function(id) {
     sidebarLayout(
       sidebarPanel(
         fileInput(ns("file"), "Upload Data (.xlsx, .xls, .csv)", accept = c(".xlsx", ".xls", ".csv")),
+        helpText("Headings in the first row, one column per series. Sample data is used until a file is uploaded."),
         selectInput(ns("col"), "Select Demand Column", choices = NULL),
         hr(),
         selectInput(ns("method"), "Select Method",
@@ -19,7 +20,7 @@ trend_seasonal_ui <- function(id) {
         conditionalPanel(
           condition = sprintf("input['%s'] == 'holt'", ns("method")),
           radioButtons(ns("holt_param_opt"), "Parameters (Alpha, Beta)",
-                       choices = c("Manual" = "manual", "Find Best" = "auto")),
+                       choices = c("Manual" = "manual", "Find Best (minimum MSE)" = "auto")),
           conditionalPanel(
             condition = sprintf("input['%s'] == 'manual'", ns("holt_param_opt")),
             sliderInput(ns("holt_alpha"), "Level Smoothing (Alpha)", min = 0.01, max = 0.99, value = 0.2, step = 0.01),
@@ -29,8 +30,8 @@ trend_seasonal_ui <- function(id) {
                        choices = c("Fit Linear Regression" = "reg", "Enter Manually" = "manual")),
           conditionalPanel(
             condition = sprintf("input['%s'] == 'manual'", ns("holt_init_opt")),
-            numericInput(ns("holt_init_level"), "Initial Level (L0)", value = 100),
-            numericInput(ns("holt_init_trend"), "Initial Trend (T0)", value = 0)
+            numericInput(ns("holt_init_level"), "Initial Level (L0, at period 0)", value = 100),
+            numericInput(ns("holt_init_trend"), "Initial Slope (T0)", value = 0)
           )
         ),
         
@@ -47,7 +48,7 @@ trend_seasonal_ui <- function(id) {
           numericInput(ns("winters_m"), "Seasonality Period (m)", value = 4, min = 2, step = 1),
           selectInput(ns("winters_type"), "Model Type", choices = c("Additive" = "additive", "Multiplicative" = "multiplicative")),
           radioButtons(ns("winters_param_opt"), "Parameters (Alpha, Beta, Gamma)",
-                       choices = c("Optimize (stats::HoltWinters)" = "auto", "Manual" = "manual")),
+                       choices = c("Find Best (minimum MSE)" = "auto", "Manual" = "manual")),
           conditionalPanel(
             condition = sprintf("input['%s'] == 'manual'", ns("winters_param_opt")),
             sliderInput(ns("w_alpha"), "Alpha (Level)", min = 0.01, max = 0.99, value = 0.2, step = 0.01),
@@ -58,62 +59,75 @@ trend_seasonal_ui <- function(id) {
                        choices = c("Fit Linear Regression" = "reg", "Enter Manually" = "manual", "Default Heuristic" = "default")),
           conditionalPanel(
             condition = sprintf("input['%s'] == 'manual'", ns("winters_init_opt")),
-            numericInput(ns("winters_init_l"), "Initial Level (L0)", value = 100),
+            numericInput(ns("winters_init_l"), "Initial Level (L0, at period 0)", value = 100),
             numericInput(ns("winters_init_b"), "Initial Slope (b0)", value = 1)
-          )
-        )
+          ),
+          helpText("The initial seasonal factors come from the first two cycles. Forecasts start in the second cycle.")
+        ),
+        numericInput(ns("horizon"), "Forecast Horizon (periods ahead)", value = 4, min = 1, max = 24, step = 1)
       ),
       
-      mainPanel(
-        h3(textOutput(ns("forecast_summary"))),
-        plotOutput(ns("plot")),
-        hr(),
-        fluidRow(
-          column(5,
-                 h4("Error Measures"),
-                 tableOutput(ns("error_table"))
-          ),
-          column(7,
-                 h4("Forecasts by Period"),
-                 div(style = "max-height: 350px; overflow-y: auto;", tableOutput(ns("forecast_table")))
-          )
-        )
-      )
+      forecast_main_panel(ns)
     )
   )
+}
+
+# Holt's method. L0 and T0 are the level and slope at period 0.
+holt_forecast <- function(y, a, b, L0, T0) {
+  f <- numeric(length(y))
+  L <- L0
+  Tt <- T0
+  for (t in seq_along(y)) {
+    f[t] <- L + Tt                              # one-step-ahead forecast
+    L_new <- a * y[t] + (1 - a) * (L + Tt)      # new level
+    Tt <- b * (L_new - L) + (1 - b) * Tt        # new slope
+    L <- L_new
+  }
+  list(f = f, level = L, slope = Tt)
+}
+
+# Winters' method. stats::HoltWinters starts forecasting in the second cycle and
+# expects the level at the END of the first cycle, so L0 is moved m periods ahead.
+winters_fit <- function(y, m, type, L0 = NULL, b0 = NULL, a = NULL, b = NULL, g = NULL) {
+  y_ts <- ts(y, frequency = m)
+  l_start <- if (!is.null(L0)) L0 + m * b0
+  run <- function(a, b, g) {
+    HoltWinters(y_ts, alpha = a, beta = b, gamma = g, seasonal = type, l.start = l_start, b.start = b0)
+  }
+  if (!is.null(a)) return(run(a, b, g))
+  # Optimize the three constants. If the optimizer fails, use a grid search.
+  fit <- tryCatch(suppressWarnings(run(NULL, NULL, NULL)), error = function(e) NULL)
+  if (is.null(fit) || !is.finite(fit$SSE)) {
+    grid <- expand.grid(a = seq(0.1, 0.9, 0.2), b = seq(0.1, 0.9, 0.2), g = seq(0.1, 0.9, 0.2))
+    sse <- mapply(function(a, b, g) run(a, b, g)$SSE, grid$a, grid$b, grid$g)
+    best <- grid[which.min(sse), ]
+    fit <- run(best$a, best$b, best$g)
+  }
+  fit
 }
 
 trend_seasonal_server <- function(id) {
   moduleServer(id, function(input, output, session) {
     ns <- session$ns
     
-    raw_data <- reactive({
-      req(input$file)
-      read_uploaded_series(input$file$datapath, input$file$name)
-    })
+    # Uploaded (or sample) data and the selected numeric series
+    series <- forecast_data_server(input, session, min_length = 4)
     
-    observeEvent(raw_data(), {
-      df <- raw_data()
-      num_cols <- names(df)[sapply(df, is.numeric)]
-      updateSelectInput(session, "col", choices = if(length(num_cols) > 0) num_cols else names(df))
-    })
-    
-    series <- reactive({
-      req(raw_data(), input$col)
-      df <- raw_data()
-      as.numeric(df[[input$col]])
-    })
-    
-    results <- reactive({
-      req(series())
+    results <- reactive(show_errors({
       y <- series()
       n_obs <- length(y)
-      req(n_obs >= 4)
-      
+      h <- min(24, p45_num(input$horizon, "Forecast horizon", positive = TRUE, whole = TRUE))
       method <- input$method
-      forecast <- rep(NA, n_obs)
-      next_forecast <- NA
-      param_info <- ""
+      forecast <- rep(NA_real_, n_obs)
+      factors <- NULL
+      
+      # Season length check used by both seasonal methods
+      season_length <- function(value) {
+        m <- p45_num(value, "Seasonality period", positive = TRUE, whole = TRUE)
+        p45_check(m >= 2, "The seasonality period must be at least 2.")
+        p45_check(n_obs >= 2 * m, paste("This method needs at least two full cycles,", 2 * m, "periods."))
+        m
+      }
       
       if (method == "holt") {
         # Initial Level & Trend
@@ -122,186 +136,87 @@ trend_seasonal_server <- function(id) {
           L0 <- reg_init$level
           T0 <- reg_init$slope
         } else {
-          L0 <- input$holt_init_level
-          T0 <- input$holt_init_trend
-        }
-        
-        run_holt <- function(a, b) {
-          L <- numeric(n_obs)
-          Tt <- numeric(n_obs)
-          f <- rep(NA, n_obs)
-          
-          # t = 1
-          f[1] <- L0 + T0
-          L[1] <- a * y[1] + (1 - a) * (L0 + T0)
-          Tt[1] <- b * (L[1] - L0) + (1 - b) * T0
-          
-          if (n_obs > 1) {
-            for (t in 2:n_obs) {
-              f[t] <- L[t - 1] + Tt[t - 1]
-              L[t] <- a * y[t] + (1 - a) * (L[t - 1] + Tt[t - 1])
-              Tt[t] <- b * (L[t] - L[t - 1]) + (1 - b) * Tt[t - 1]
-            }
-          }
-          nxt <- L[n_obs] + Tt[n_obs]
-          list(f = f, nxt = nxt, L = L, Tt = Tt)
+          L0 <- p45_num(input$holt_init_level, "Initial level", signed = TRUE)
+          T0 <- p45_num(input$holt_init_trend, "Initial slope", signed = TRUE)
         }
         
         if (input$holt_param_opt == "manual") {
           alpha <- input$holt_alpha
           beta <- input$holt_beta
         } else {
-          # Grid search for MSE
-          best_err <- Inf
-          best_a <- 0.2
-          best_b <- 0.1
-          for (a in seq(0.05, 0.95, by = 0.1)) {
-            for (b in seq(0.05, 0.95, by = 0.1)) {
-              out <- run_holt(a, b)
-              mse <- mean((y - out$f)^2, na.rm = TRUE)
-              if (!is.na(mse) && mse < best_err) {
-                best_err <- mse
-                best_a <- a
-                best_b <- b
-              }
-            }
-          }
-          alpha <- best_a
-          beta <- best_b
+          # Grid search over alpha and beta
+          grid <- expand.grid(a = seq(0.05, 0.95, by = 0.05), b = seq(0.05, 0.95, by = 0.05))
+          mse <- mapply(function(a, b) mean((y - holt_forecast(y, a, b, L0, T0)$f)^2), grid$a, grid$b)
+          alpha <- grid$a[which.min(mse)]
+          beta <- grid$b[which.min(mse)]
         }
         
-        h_res <- run_holt(alpha, beta)
-        forecast <- h_res$f
-        next_forecast <- h_res$nxt
-        param_info <- paste0("Holt's Method (Alpha = ", round(alpha, 2), ", Beta = ", round(beta, 2), 
+        fit <- holt_forecast(y, alpha, beta, L0, T0)
+        forecast <- fit$f
+        future <- fit$level + (1:h) * fit$slope
+        param_info <- paste0("Holt's Method (Alpha = ", round(alpha, 2), ", Beta = ", round(beta, 2),
                              ", L0 = ", round(L0, 2), ", T0 = ", round(T0, 2), ")")
         
       } else if (method == "decomp") {
-        m <- max(2, as.integer(input$decomp_m))
-        req(n_obs >= 2 * m)
-        y_ts <- ts(y, frequency = m)
+        m <- season_length(input$decomp_m)
         d_type <- input$decomp_type
         
-        # Classical decomposition
-        decomp_obj <- decompose(y_ts, type = if(d_type == "mult") "multiplicative" else "additive")
-        trend_comp <- decomp_obj$trend
-        seas_comp <- decomp_obj$seasonal
+        # Classical decomposition with centred moving averages
+        decomp_obj <- decompose(ts(y, frequency = m), type = if (d_type == "mult") "multiplicative" else "additive")
+        factors <- decomp_obj$figure
         
-        # Fit trend line to extrapolate next period
-        valid_t <- which(!is.na(trend_comp))
-        trend_fit <- lm(trend_comp[valid_t] ~ valid_t)
-        fitted_trend <- predict(trend_fit, newdata = data.frame(valid_t = 1:n_obs))
-        next_trend <- predict(trend_fit, newdata = data.frame(valid_t = n_obs + 1))
+        # Fit a line to the moving-average trend and extend it
+        trend_data <- data.frame(t = 1:n_obs, trend = as.numeric(decomp_obj$trend))
+        trend_fit <- lm(trend ~ t, data = trend_data, na.action = na.omit)
+        trend_line <- unname(predict(trend_fit, newdata = data.frame(t = 1:(n_obs + h))))
+        season <- factors[(0:(n_obs + h - 1)) %% m + 1]
+        all_f <- if (d_type == "mult") trend_line * season else trend_line + season
+        forecast <- all_f[1:n_obs]
+        future <- all_f[n_obs + 1:h]
+        param_info <- paste0("Seasonal Decomposition (", if (d_type == "mult") "Multiplicative" else "Additive", ", m = ", m, ")")
         
-        if (d_type == "mult") {
-          forecast <- fitted_trend * seas_comp[1:n_obs]
-          next_seas <- seas_comp[((n_obs) %% m) + 1]
-          next_forecast <- next_trend * next_seas
-          param_info <- paste0("Seasonal Decomposition (Multiplicative, m = ", m, ")")
-        } else {
-          forecast <- fitted_trend + seas_comp[1:n_obs]
-          next_seas <- seas_comp[((n_obs) %% m) + 1]
-          next_forecast <- next_trend + next_seas
-          param_info <- paste0("Seasonal Decomposition (Additive, m = ", m, ")")
-        }
-        
-      } else if (method == "winters") {
-        m <- max(2, as.integer(input$winters_m))
-        req(n_obs >= 2 * m)
-        y_ts <- ts(y, frequency = m)
+      } else {
+        m <- season_length(input$winters_m)
         w_type <- input$winters_type
+        p45_check(w_type == "additive" || all(y > 0), "The multiplicative model needs positive demand in every period.")
         
-        # Initial values handling
-        l_start <- NULL
-        b_start <- NULL
+        # Initial values: regression on the first two cycles, manual, or the R default
+        L0 <- NULL
+        b0 <- NULL
         if (input$winters_init_opt == "reg") {
           reg_init <- calc_initial_level_trend(y, p = 2 * m)
-          l_start <- reg_init$level
-          b_start <- reg_init$slope
+          L0 <- reg_init$level
+          b0 <- reg_init$slope
         } else if (input$winters_init_opt == "manual") {
-          l_start <- input$winters_init_l
-          b_start <- input$winters_init_b
+          L0 <- p45_num(input$winters_init_l, "Initial level", signed = TRUE)
+          b0 <- p45_num(input$winters_init_b, "Initial slope", signed = TRUE)
         }
         
-        if (input$winters_param_opt == "auto") {
-          hw_fit <- HoltWinters(y_ts, seasonal = w_type, l.start = l_start, b.start = b_start)
-          a <- hw_fit$alpha
-          b <- hw_fit$beta
-          g <- hw_fit$gamma
-        } else {
-          a <- input$w_alpha
-          b <- input$w_beta
-          g <- input$w_gamma
-          hw_fit <- HoltWinters(y_ts, alpha = a, beta = b, gamma = g, seasonal = w_type, l.start = l_start, b.start = b_start)
-        }
+        manual <- input$winters_param_opt == "manual"
+        hw_fit <- winters_fit(y, m, w_type, L0, b0,
+                              if (manual) input$w_alpha, if (manual) input$w_beta, if (manual) input$w_gamma)
         
-        # Fitted values
-        fitted_mat <- hw_fit$fitted
-        fitted_len <- nrow(fitted_mat)
-        forecast[(n_obs - fitted_len + 1):n_obs] <- fitted_mat[, "xhat"]
-        
-        pred <- predict(hw_fit, n.ahead = 1)
-        next_forecast <- as.numeric(pred)[1]
-        param_info <- paste0("Winters' Method (", tools::toTitleCase(w_type), 
-                             ", Alpha = ", round(a, 2), ", Beta = ", round(b, 2), ", Gamma = ", round(g, 2), ")")
+        # Fitted values start in the second cycle
+        fitted_vals <- hw_fit$fitted[, "xhat"]
+        forecast[(n_obs - length(fitted_vals) + 1):n_obs] <- fitted_vals
+        future <- as.numeric(predict(hw_fit, n.ahead = h))
+        # The last m seasonal states belong to the periods after the data. Put season 1 first.
+        s_last <- unname(hw_fit$coefficients[paste0("s", 1:m)])
+        factors <- s_last[order((n_obs + 0:(m - 1)) %% m)]
+        param_info <- paste0("Winters' Method (", tools::toTitleCase(w_type),
+                             ", Alpha = ", round(hw_fit$alpha, 2), ", Beta = ", round(hw_fit$beta, 2),
+                             ", Gamma = ", round(hw_fit$gamma, 2),
+                             if (!is.null(L0)) paste0(", L0 = ", round(L0, 2), ", b0 = ", round(b0, 2)), ")")
       }
       
-      list(
-        actual = y,
-        forecast = forecast,
-        next_forecast = next_forecast,
-        param_info = param_info
-      )
-    })
+      list(actual = y, forecast = forecast, future = future, param_info = param_info, factors = factors)
+    }))
     
-    output$forecast_summary <- renderText({
-      res <- results()
-      paste0(res$param_info, " | Next Period Forecast: ", round(res$next_forecast, 2))
+    render_forecast_outputs(output, results)
+    output$factor_box <- renderUI({
+      req(!is.null(results()$factors))
+      tagList(h4(if (input$method == "winters") "Final Seasonal Factors" else "Seasonal Factors"),
+              tableOutput(ns("factor_table")))
     })
-    
-    output$plot <- renderPlot({
-      res <- results()
-      y <- res$actual
-      f <- res$forecast
-      n <- length(y)
-      
-      all_vals <- c(y, f, res$next_forecast)
-      ylim <- range(all_vals, na.rm = TRUE)
-      
-      plot(1:n, y, type = "b", pch = 16, col = "grey30", lwd = 2,
-           xlab = "Period", ylab = "Demand", ylim = ylim,
-           main = paste("Actual vs Forecast -", res$param_info))
-      lines(1:n, f, type = "b", pch = 17, col = "#3182CE", lty = 2, lwd = 2)
-      points(n + 1, res$next_forecast, pch = 18, col = "#E53E3E", cex = 1.8)
-      legend("topleft", legend = c("Actual Demand", "Forecast", "Next-Period Forecast"),
-             col = c("grey30", "#3182CE", "#E53E3E"), pch = c(16, 17, 18), lty = c(1, 2, NA), bty = "n")
-    })
-    
-    output$error_table <- renderTable({
-      res <- results()
-      calc_error_measures(res$actual, res$forecast)
-    })
-    
-    output$forecast_table <- renderTable({
-      res <- results()
-      y <- res$actual
-      f <- res$forecast
-      n <- length(y)
-      e <- y - f
-      
-      df_tbl <- data.frame(
-        Period = as.character(1:n),
-        Actual = round(y, 2),
-        Forecast = round(f, 2),
-        Error = round(e, 2)
-      )
-      next_row <- data.frame(
-        Period = as.character(n + 1),
-        Actual = NA,
-        Forecast = round(res$next_forecast, 2),
-        Error = NA
-      )
-      rbind(df_tbl, next_row)
-    }, na = "-")
   })
 }

@@ -1,0 +1,3 @@
+ItemCode,Demand,DemandUnit,ProductionRate,ProductionUnit,SetupCost,UnitCost,HoldingCost,InterestRate,LeadTime,LeadUnit,WorkingDays,SafetyStock
+M-201,12000,year,100,day,75,20,4,,2,day,250,0
+M-202,500,week,4000,month,120,9,,20,1,week,250,40

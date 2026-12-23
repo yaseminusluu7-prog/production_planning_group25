@@ -56,3 +56,6 @@
   .p45-metrics { grid-template-columns: 1fr; gap: 6px; }
   .p45-metrics > div { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; }
 }
+/* Editable demand table on the aggregate planning pages. */
+.ap-editor { --ink: #183950; --sub: #536c7b; --line: #d7e1e6; --teal: #096e65; max-width: 620px; }
+.ap-editor .p45-grid-box { max-height: 300px; }

@@ -8,6 +8,7 @@ box_jenkins_ui <- function(id) {
     sidebarLayout(
       sidebarPanel(
         fileInput(ns("file"), "Upload Data (.xlsx, .xls, .csv)", accept = c(".xlsx", ".xls", ".csv")),
+        helpText("Headings in the first row, one column per series. Sample data is used until a file is uploaded."),
         selectInput(ns("col"), "Select Demand Column", choices = NULL),
         hr(),
         selectInput(ns("bj_model_type"), "Model Family",
@@ -15,7 +16,7 @@ box_jenkins_ui <- function(id) {
                                 "MA(q)" = "ma",
                                 "ARMA(p, q)" = "arma",
                                 "ARIMA(p, d, q)" = "arima",
-                                "Auto ARIMA (Best AIC/BIC)" = "auto")),
+                                "Find Best Order (minimum AIC)" = "auto")),
         
         # Order specifications
         conditionalPanel(
@@ -38,7 +39,11 @@ box_jenkins_ui <- function(id) {
           numericInput(ns("order_q_arima"), "MA Order (q)", value = 1, min = 0, max = 5)
         ),
         
-        checkboxInput(ns("include_mean"), "Include Intercept / Mean", value = TRUE),
+        conditionalPanel(
+          condition = sprintf("input['%s'] == 'auto'", ns("bj_model_type")),
+          helpText("d is the difference order (0 to 2) with the smallest standard deviation. Then p and q (0 to 3) are chosen by AIC.")
+        ),
+        checkboxInput(ns("include_mean"), "Include Intercept / Mean (used only when d = 0)", value = TRUE),
         numericInput(ns("forecast_horizon"), "Forecast Horizon (periods ahead)", value = 3, min = 1, max = 12)
       ),
       
@@ -46,7 +51,7 @@ box_jenkins_ui <- function(id) {
         h3(textOutput(ns("model_summary_title"))),
         plotOutput(ns("forecast_plot")),
         hr(),
-        h4("Diagnostics: ACF & PACF of Series"),
+        h4("Identification: ACF & PACF"),
         plotOutput(ns("acf_pacf_plot"), height = "280px"),
         hr(),
         fluidRow(
@@ -66,88 +71,71 @@ box_jenkins_ui <- function(id) {
   )
 }
 
+# Fit one ARIMA order. If the default start values fail, use full maximum likelihood.
+fit_arima <- function(y, order, include_mean = TRUE) {
+  tryCatch(
+    arima(y, order = order, include.mean = include_mean),
+    error = function(e) tryCatch(
+      arima(y, order = order, include.mean = include_mean, method = "ML"),
+      error = function(e2) stop("This model could not be estimated for the series. Try a lower order or another d.", call. = FALSE)
+    )
+  )
+}
+
+# AIC values are comparable only for the same d, so d is fixed first.
+choose_arima_order <- function(y, include_mean = TRUE) {
+  spread <- sapply(0:2, function(d) sd(if (d == 0) y else diff(y, differences = d)))
+  d <- which.min(spread) - 1
+  grid <- expand.grid(p = 0:3, q = 0:3)
+  aic <- mapply(function(p, q) {
+    tryCatch(suppressWarnings(fit_arima(y, c(p, d, q), include_mean)$aic), error = function(e) Inf)
+  }, grid$p, grid$q)
+  c(grid$p[which.min(aic)], d, grid$q[which.min(aic)])
+}
+
 box_jenkins_server <- function(id) {
   moduleServer(id, function(input, output, session) {
     ns <- session$ns
     
-    raw_data <- reactive({
-      req(input$file)
-      read_uploaded_series(input$file$datapath, input$file$name)
-    })
+    # Uploaded (or sample) data and the selected numeric series
+    series <- forecast_data_server(input, session, min_length = 8)
     
-    observeEvent(raw_data(), {
-      df <- raw_data()
-      num_cols <- names(df)[sapply(df, is.numeric)]
-      updateSelectInput(session, "col", choices = if(length(num_cols) > 0) num_cols else names(df))
-    })
-    
-    series <- reactive({
-      req(raw_data(), input$col)
-      df <- raw_data()
-      as.numeric(df[[input$col]])
-    })
+    # Order (p, d, q) of the selected model family
+    model_order <- reactive(show_errors({
+      y <- series()
+      whole <- function(value, name) p45_num(value, name, whole = TRUE)
+      ord <- switch(input$bj_model_type,
+        ar = c(whole(input$order_p_ar, "p"), 0, 0),
+        ma = c(0, 0, whole(input$order_q_ma, "q")),
+        arma = c(whole(input$order_p_arma, "p"), 0, whole(input$order_q_arma, "q")),
+        arima = c(whole(input$order_p_arima, "p"), whole(input$order_d_arima, "d"), whole(input$order_q_arima, "q")),
+        auto = choose_arima_order(y, input$include_mean))
+      p45_check(ord[2] <= 2, "Use a difference order d of 0, 1 or 2.")
+      ord
+    }))
     
     # Model fitting
-    fit_model <- reactive({
-      req(series())
+    fit_model <- reactive(show_errors({
       y <- series()
-      req(length(y) >= 5)
-      
-      mtype <- input$bj_model_type
-      inc_mean <- input$include_mean
-      
-      if (mtype == "ar") {
-        p <- input$order_p_ar
-        fit <- arima(y, order = c(p, 0, 0), include.mean = inc_mean)
-        m_name <- paste0("AR(", p, ")")
-      } else if (mtype == "ma") {
-        q <- input$order_q_ma
-        fit <- arima(y, order = c(0, 0, q), include.mean = inc_mean)
-        m_name <- paste0("MA(", q, ")")
-      } else if (mtype == "arma") {
-        p <- input$order_p_arma
-        q <- input$order_q_arma
-        fit <- arima(y, order = c(p, 0, q), include.mean = inc_mean)
-        m_name <- paste0("ARMA(", p, ", ", q, ")")
-      } else if (mtype == "arima") {
-        p <- input$order_p_arima
-        d <- input$order_d_arima
-        q <- input$order_q_arima
-        fit <- arima(y, order = c(p, d, q), include.mean = inc_mean)
-        m_name <- paste0("ARIMA(", p, ", ", d, ", ", q, ")")
-      } else {
-        # Auto selection (search best AIC over grid p in 0:2, d in 0:1, q in 0:2)
-        best_aic <- Inf
-        best_fit <- NULL
-        best_order <- c(1, 0, 0)
-        for (p in 0:2) {
-          for (d in 0:1) {
-            for (q in 0:2) {
-              if (p == 0 && q == 0) next
-              try({
-                cand_fit <- arima(y, order = c(p, d, q), include.mean = inc_mean)
-                if (cand_fit$aic < best_aic) {
-                  best_aic <- cand_fit$aic
-                  best_fit <- cand_fit
-                  best_order <- c(p, d, q)
-                }
-              }, silent = TRUE)
-            }
-          }
-        }
-        fit <- if(!is.null(best_fit)) best_fit else arima(y, order = c(1, 0, 0))
-        m_name <- paste0("Auto-ARIMA(", best_order[1], ", ", best_order[2], ", ", best_order[3], ")")
-      }
+      ord <- model_order()
+      p45_check(length(y) > sum(ord) + 3, "The series is too short for this model order.")
+      fit <- fit_arima(y, ord, input$include_mean)
+      m_name <- switch(input$bj_model_type,
+        ar = paste0("AR(", ord[1], ")"),
+        ma = paste0("MA(", ord[3], ")"),
+        arma = paste0("ARMA(", ord[1], ", ", ord[3], ")"),
+        paste0("ARIMA(", paste(ord, collapse = ", "), ")"))
+      if (input$bj_model_type == "auto") m_name <- paste("Best order:", m_name)
       
       # Predictions
-      h <- max(1, as.integer(input$forecast_horizon))
+      h <- min(24, p45_num(input$forecast_horizon, "Forecast horizon", positive = TRUE, whole = TRUE))
       pred <- predict(fit, n.ahead = h)
       
       # Fitted values: y - residuals
       fitted_vals <- y - residuals(fit)
       
       list(fit = fit, model_name = m_name, fitted = fitted_vals, pred = pred, actual = y, h = h)
-    })
+    }))
     
     output$model_summary_title <- renderText({
       res <- fit_model()
@@ -162,8 +150,8 @@ box_jenkins_server <- function(id) {
       h <- res$h
       f_vals <- as.numeric(res$pred$pred)
       
-      all_vals <- c(y, as.numeric(res$fitted), f_vals)
-      ylim <- range(all_vals, na.rm = TRUE)
+      se_vals <- as.numeric(res$pred$se)
+      ylim <- extendrange(c(y, as.numeric(res$fitted), f_vals - 1.96 * se_vals, f_vals + 1.96 * se_vals), f = 0.12)
       
       plot(1:n, y, type = "b", pch = 16, col = "grey30", lwd = 2,
            xlim = c(1, n + h), ylim = ylim,
@@ -172,30 +160,40 @@ box_jenkins_server <- function(id) {
       lines(1:n, res$fitted, type = "l", col = "#3182CE", lwd = 2, lty = 2)
       lines((n + 1):(n + h), f_vals, type = "b", pch = 18, col = "#E53E3E", lwd = 2, lty = 1)
       
-      # 95% Confidence interval for forecast
-      se_vals <- as.numeric(res$pred$se)
+      # 95% prediction interval
       lines((n + 1):(n + h), f_vals + 1.96 * se_vals, lty = 3, col = "#E53E3E")
       lines((n + 1):(n + h), f_vals - 1.96 * se_vals, lty = 3, col = "#E53E3E")
       
-      legend("topleft", legend = c("Actual Demand", "In-sample Fitted", "Out-of-sample Forecast", "95% Confidence Band"),
+      legend("topleft", legend = c("Actual Demand", "In-sample Fitted", "Out-of-sample Forecast", "95% Prediction Interval"),
              col = c("grey30", "#3182CE", "#E53E3E", "#E53E3E"),
-             pch = c(16, NA, 18, NA), lty = c(1, 2, 1, 3), bty = "n")
+             pch = c(16, NA, 18, NA), lty = c(1, 2, 1, 3), bty = "n", ncol = 2)
     })
     
     output$acf_pacf_plot <- renderPlot({
       y <- series()
+      d <- model_order()[2]
+      # The orders p and q are read from the differenced series when d > 0
+      if (d > 0) y <- diff(y, differences = d)
+      label <- if (d > 0) paste0("series differenced ", d, "x") else "original series"
       par(mfrow = c(1, 2))
-      acf(y, main = "Autocorrelation (ACF)", lag.max = min(20, length(y) - 1))
-      pacf(y, main = "Partial Autocorrelation (PACF)", lag.max = min(20, length(y) - 1))
+      acf(y, main = paste("ACF,", label), lag.max = min(20, length(y) - 1))
+      pacf(y, main = paste("PACF,", label), lag.max = min(20, length(y) - 1))
     })
     
     output$model_estimates <- renderPrint({
       res <- fit_model()
-      cat("Model: ", res$model_name, "\n\n")
-      print(summary(res$fit))
-      cat("\nCoefficients:\n")
-      print(coef(res$fit))
-      cat("\nAIC:", round(res$fit$aic, 2), "\n")
+      est <- coef(res$fit)
+      se <- sqrt(diag(res$fit$var.coef))
+      cat("Model:", res$model_name, "\n\n")
+      if (length(est) > 0) {
+        print(round(data.frame(Estimate = est, Std_Error = se, t_value = est / se), 4))
+        if ("intercept" %in% names(est)) cat("\nThe intercept is the estimated mean of the series.\n")
+      } else {
+        cat("The model has no coefficients (random walk).\n")
+      }
+      cat("\nResidual variance:", round(res$fit$sigma2, 3),
+          "\nLog-likelihood:", round(as.numeric(res$fit$loglik), 2),
+          "\nAIC:", round(AIC(res$fit), 2), "  BIC:", round(BIC(res$fit), 2), "\n")
     })
     
     output$error_table <- renderTable({

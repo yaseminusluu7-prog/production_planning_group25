@@ -1,12 +1,14 @@
 # Production Planning
 
-This R Shiny project combines four assignments in one application. It retains the
-original Forecasting and Aggregate Planning modules. Facility
-Layout, Facility Location and Inventory Planning share the same navigation bar.
+This R Shiny project combines the course assignments in one application:
+Forecasting (Assignment 2), Aggregate Planning (Assignment 3), Facility Layout
+and Facility Location (Assignment 4) and Inventory Planning (Assignment 5).
+All modules are reached from the same navigation bar.
 
 ## Run and check
 
-1. Extract the entire project and open the RStudio project file in this folder.
+1. Extract the entire project. In RStudio choose **File > New Project > Existing
+   Directory** and select this folder, or open your existing project file.
 2. If needed, install the packages used by the application.
 
    ```r
@@ -23,9 +25,42 @@ Layout, Facility Location and Inventory Planning share the same navigation bar.
    the modules in `R/` and serves the local editor and styles from `www/`.
    Keep these folders together. Each method opens with editable sample data.
 
-The checks build the UI, exercise the numerical functions and the sample CSV
-readers, check invalid inputs and draw plots on a temporary graphics device.
-They do not automate the browser.
+The checks test the calculations of every module, compare the LP, transportation
+and assignment results with lpSolve, read the example files, test invalid inputs
+and build the UI. They do not automate the browser.
+
+## Forecasting
+
+Upload `examples/assignment_2/demand_series.csv` (or `.xlsx`) and select a series.
+CSV files can use commas, semicolons or tabs, with decimal points or commas.
+The error is e = F - D. MAPE skips periods with zero demand.
+
+| Method | Conventions |
+| --- | --- |
+| Moving average | N is entered, or the best N up to 10 is found. |
+| Weighted moving average | Most recent weight first. The search tests 2 to 5 weights in steps of 0.05. |
+| Exponential smoothing | The initial level is the intercept of a regression on the first 4 periods, a manual value or the first demand. |
+| Seasonal factors | Demand divided by the overall mean, averaged by season. |
+| Holt | Level and slope at period 0 come from a regression on the first 6 periods or are entered. |
+| Seasonal decomposition | Centred moving averages, seasonal factors and a trend line. |
+| Winters | Level and slope at period 0 come from a regression on the first two cycles or are entered. Forecasts start in the second cycle. |
+| Box-Jenkins | AR, MA, ARMA and ARIMA with ACF/PACF of the (differenced) series. The order search fixes d first because AIC values are comparable only for the same d. |
+
+## Aggregate planning
+
+Upload `examples/assignment_3/aggregate_plan.csv` (or `.xlsx`) with the columns
+Period, Demand and WorkingDays. All three columns can be edited in the app.
+Net demand subtracts the starting inventory from the first period and adds the
+ending inventory target to the last period.
+
+| Method | Conventions |
+| --- | --- |
+| Chase | Each period produces its own net demand. |
+| Level and mixed | The workforce of a segment is the largest ratio of cumulative net demand to cumulative units per worker, so no period runs short. |
+| Whole workers | Workers are rounded up. The surplus is carried forward. The LP is solved again with the rounded workforce. |
+| Linear programming | Overtime, idle time and subcontracting can be switched on or off. |
+| Transportation | Constant workforce, no backorders. The page reports missing capacity. Cheapest cell first is optimal for this cost structure and is checked against lpSolve. |
+| Disaggregation | Share of family j = sqrt(K_j D_j) / sum of sqrt(K D). It minimizes the total setup cost. |
 
 ## Facility layout and location
 
@@ -45,7 +80,7 @@ remove rows and columns using the buttons. Reset restores the original example.
 
 ## Inventory planning
 
-All examples are in `examples/assignment_45/`. Choose **Upload file** for a CSV,
+The examples are in `examples/assignment_45/`. Choose **Upload file** for a CSV,
 XLS or XLSX file, with headings in the first row of the first sheet. CSV files
 can use commas or semicolons. For single-item methods, choose the desired item
 after uploading. Download the selected policy or the full ABC result as CSV.
@@ -92,6 +127,8 @@ fractions summing to one. Enter an interest rate of 20 for 20 percent.
 
 | Screen | Expected result |
 | --- | --- |
+| Level plan | 19.05 workers cost $253,261.90, 20 whole workers cost $274,100 |
+| Linear programming | $245,255.81, with whole workers $245,660 |
 | From-to | Total cost $2,871 |
 | Machine assignment | Minimum cost $9 and one unused location |
 | Pairwise exchange | Score falls from 1,914 to 1,182 |
@@ -107,15 +144,15 @@ fractions summing to one. Enter an interest rate of 20 for 20 percent.
 
 ## Deployment
 
-Keep the existing repository root and project file. Copy the updated application
-and folders to that root. Preserve the local Git history. After the checks pass,
+Upload `app.R`, `manifest.json`, `README.md` and the folders `R/`, `www/`,
+`examples/` and `tests/` to the root of the repository. Preserve the local Git history. After the checks pass,
 refresh the dependency manifest from the project root in RStudio.
 
 ```r
 rsconnect::writeManifest()
 ```
 
-The new modules use base R, Shiny and readxl. The original linear programming
-module still uses lpSolve. The shipped manifest retains the supplied package
+The modules use base R, Shiny and readxl. The linear programming module also
+uses lpSolve. The shipped manifest retains the supplied package
 versions and has an updated file list. Regeneration uses your local R setup.
 Commit the updated files, including `www/`, to the branch linked to Posit Connect Cloud.

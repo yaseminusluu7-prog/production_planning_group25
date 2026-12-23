@@ -7,6 +7,9 @@ p45_check <- function(ok, message) {
 }
 
 p45_num <- function(x, label, positive = FALSE, signed = FALSE, whole = FALSE) {
+  # "1,250" could mean 1250 or 1.25, so ask instead of guessing. "12,5" is read as 12.5.
+  p45_check(!any(grepl("^[+-]?[1-9][0-9]{0,2}(,[0-9]{3})+$", trimws(as.character(x)))),
+            paste(label, "contains a number such as 1,250. Write it without a thousands separator."))
   x <- suppressWarnings(as.numeric(sub(",", ".", trimws(as.character(x)), fixed = TRUE)))
   p45_check(length(x) > 0L && all(is.finite(x)), paste(label, "must contain valid numbers with no missing values."))
   if (positive) p45_check(all(x > 0), paste(label, "must be greater than zero."))

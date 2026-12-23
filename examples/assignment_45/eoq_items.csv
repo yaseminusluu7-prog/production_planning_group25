@@ -1,0 +1,4 @@
+ItemCode,Demand,DemandUnit,OrderingCost,UnitCost,HoldingCost,InterestRate,LeadTime,LeadUnit,WorkingDays,SafetyStock
+P-101,12000,year,75,20,4,,35,day,250,0
+P-102,200,week,40,12.5,,22,2,week,250,50
+P-103,150,month,30,8,,25,1,month,250,20

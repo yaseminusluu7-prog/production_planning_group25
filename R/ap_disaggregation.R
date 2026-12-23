@@ -1,97 +1,108 @@
 # R/ap_disaggregation.R
+# Splits the aggregate plan among product families with the square-root rule.
 library(shiny)
 
 ap_disaggregation_ui <- function(id) {
   ns <- NS(id)
-  fluidPage(
-    titlePanel("Aggregate Planning: Disaggregation (Square-Root Rule)"),
-    sidebarLayout(
-      sidebarPanel(
-        numericInput(ns("total_agg_prod"), "Total Aggregate Production to Disaggregate (Units)", value = 12000, min = 1),
-        hr(),
-        h4("Product Families Setup"),
-        numericInput(ns("num_families"), "Number of Product Families", value = 3, min = 2, max = 6),
-        uiOutput(ns("family_inputs")),
-        hr(),
-        radioButtons(ns("rule_variant"), "Square-Root Allocation Basis",
-                     choices = c("Proportional to sqrt(Demand)" = "sqrt_d",
-                                 "Proportional to sqrt(Demand * Setup Cost)" = "sqrt_ds"))
-      ),
-      mainPanel(
-        h3("Disaggregated Production Quantities"),
-        p("Applies the Square-Root Rule to split aggregate batch/production quantities optimally among product families, minimizing total setup and holding costs."),
-        hr(),
-        tableOutput(ns("disagg_table")),
-        plotOutput(ns("disagg_plot"))
-      )
-    )
-  )
+  plan <- data.frame(Period = paste0("Period_", 1:6), Production = c(1600, 1500, 2100, 2500, 1900, 2400))
+  families <- data.frame(Family = c("Family_A", "Family_B", "Family_C"),
+                         AnnualDemand = c(12000, 8000, 4000), SetupCost = c(100, 150, 50))
+  p45_page(ns, "Disaggregation: square-root rule",
+    "Split the aggregate production of each period among product families.",
+    tagList(
+      tags$h4("Aggregate plan"), p45_input_mode(ns, "plan_mode", "Editable table"),
+      conditionalPanel("input.plan_mode == 'manual'", ns = ns,
+                       p45_grid(ns("plan"), "Aggregate production by period", plan)),
+      conditionalPanel("input.plan_mode == 'file'", ns = ns, p45_file(ns("plan_file")),
+                       helpText("Required columns: Period and Production.")),
+      tags$h4("Product families"), p45_input_mode(ns, "family_mode", "Editable table"),
+      conditionalPanel("input.family_mode == 'manual'", ns = ns,
+                       p45_grid(ns("families"), "Annual demand and setup cost", families)),
+      conditionalPanel("input.family_mode == 'file'", ns = ns, p45_file(ns("family_file")),
+                       helpText("Required columns: Family, AnnualDemand and SetupCost.")),
+      radioButtons(ns("rule"), "Allocation rule",
+                   choices = c("sqrt(setup cost x demand)" = "setup",
+                               "sqrt(demand), equal setup costs" = "demand")),
+      helpText("Copy the Production column of any plan table in the Aggregate Planning menu to split that plan.")
+    ), "Aggregate planning")
+}
+
+# Whole units that still add up to the period total (largest remainder method)
+round_to_total <- function(x, total) {
+  base <- floor(x + 1e-9)
+  extra <- round(total) - sum(base)
+  if (extra > 0) {
+    top <- order(base - x)[seq_len(extra)]
+    base[top] <- base[top] + 1
+  }
+  base
+}
+
+# Minimizing sum(K[j] * D[j] / Y[j]) subject to sum(Y[j]) = X gives
+# Y[j] = X * sqrt(K[j] * D[j]) / sum(sqrt(K * D)).
+disaggregate_plan <- function(period, production, family, demand, setup, rule = "setup") {
+  period <- p45_names(period, "Period names")
+  production <- p45_num(production, "Aggregate production")
+  family <- p45_names(family, "Family names")
+  demand <- p45_num(demand, "Annual demand", positive = TRUE)
+  setup <- p45_num(setup, "Setup cost", positive = TRUE)
+  p45_check(sum(production) > 0, "Aggregate production must be positive in at least one period.")
+  weight <- sqrt(if (rule == "setup") setup * demand else demand)
+  share <- weight / sum(weight)
+  units <- t(sapply(production, function(x) round_to_total(x * share, x)))
+  units <- matrix(units, length(period), dimnames = list(period, family))
+  
+  # Annual setup cost when the average period quantity is used as the run size
+  average <- mean(production[production > 0])
+  setup_cost <- function(s) setup * demand / (average * s)
+  list(
+    shares = data.frame(Family = family, AnnualDemand = demand, SetupCost = setup, SqrtWeight = weight,
+                        SharePct = 100 * share, AverageRun = average * share,
+                        RunsPerYear = demand / (average * share), AnnualSetupCost = setup_cost(share)),
+    units = units, cost = sum(setup_cost(share)), proportional_cost = sum(setup_cost(demand / sum(demand))))
 }
 
 ap_disaggregation_server <- function(id) {
   moduleServer(id, function(input, output, session) {
-    ns <- session$ns
-    
-    output$family_inputs <- renderUI({
-      k <- input$num_families
-      lapply(1:k, function(i) {
-        fluidRow(
-          column(4, textInput(ns(paste0("fam_name_", i)), paste0("Family ", i, " Name"), value = paste0("Family_", LETTERS[i]))),
-          column(4, numericInput(ns(paste0("fam_dem_", i)), "Annual Demand", value = 1000 * i, min = 1)),
-          column(4, numericInput(ns(paste0("fam_setup_", i)), "Setup Cost ($)", value = 50 * i, min = 1))
-        )
-      })
-    })
-    
-    disagg_data <- reactive({
-      k <- input$num_families
-      names_vec <- character(k)
-      dem_vec <- numeric(k)
-      setup_vec <- numeric(k)
-      
-      for (i in 1:k) {
-        n_val <- input[[paste0("fam_name_", i)]]
-        d_val <- input[[paste0("fam_dem_", i)]]
-        s_val <- input[[paste0("fam_setup_", i)]]
-        
-        names_vec[i] <- if (!is.null(n_val) && n_val != "") n_val else paste0("Family_", LETTERS[i])
-        dem_vec[i] <- if (!is.null(d_val)) as.numeric(d_val) else 1000 * i
-        setup_vec[i] <- if (!is.null(s_val)) as.numeric(s_val) else 50 * i
-      }
-      
-      # Square-Root Rule weights
-      if (input$rule_variant == "sqrt_d") {
-        weights <- sqrt(dem_vec)
+    p45_report(output, session, function() {
+      if (identical(input$plan_mode, "file")) {
+        d <- p45_read_file(input$plan_file)
+        period <- p45_column(d, "Period")
+        production <- p45_column(d, c("Production", "AggregateProduction", "Units"))
       } else {
-        weights <- sqrt(dem_vec * setup_vec)
+        d <- p45_read_grid(input$plan)
+        period <- d[[1]]
+        production <- d[[2]]
       }
-      
-      shares <- weights / sum(weights)
-      total_prod <- input$total_agg_prod
-      allocated_prod <- total_prod * shares
-      
-      data.frame(
-        Family = names_vec,
-        Demand = dem_vec,
-        Setup_Cost = setup_vec,
-        Sqrt_Weight = round(weights, 2),
-        Allocation_Share = paste0(round(shares * 100, 1), "%"),
-        Disaggregated_Units = round(allocated_prod, 1),
-        Whole_Units = round(allocated_prod)
-      )
-    })
-    
-    output$disagg_table <- renderTable({
-      disagg_data()
-    })
-    
-    output$disagg_plot <- renderPlot({
-      df <- disagg_data()
-      barplot(df$Disaggregated_Units, names.arg = df$Family,
-              col = "#2B6CB0", border = NA,
-              xlab = "Product Family", ylab = "Allocated Units",
-              main = "Disaggregated Production Allocation (Square-Root Rule)")
-      grid(nx = NA, ny = NULL, col = "lightgray")
-    })
+      if (identical(input$family_mode, "file")) {
+        g <- p45_read_file(input$family_file)
+        g <- list(p45_column(g, "Family"), p45_column(g, c("AnnualDemand", "Demand")), p45_column(g, "SetupCost"))
+      } else {
+        g <- p45_read_grid(input$families)
+      }
+      z <- disaggregate_plan(period, production, g[[1]], g[[2]], g[[3]], input$rule)
+      s <- z$shares
+      table <- data.frame(Period = rownames(z$units), z$units, Total = rowSums(z$units), check.names = FALSE, row.names = NULL)
+      total <- table[1, ]
+      total[] <- c(list("Total"), as.list(colSums(table[-1])))
+      p45_result(
+        paste0("Split each period as ", paste0(s$Family, " ", p45_fmt(s$SharePct, 1), "%", collapse = ", "),
+               ". The annual setup cost is ", p45_money(z$cost), "."),
+        c("Aggregate production" = p45_int(sum(z$units)), "Annual setup cost" = p45_money(z$cost),
+          "Demand-proportional split" = p45_money(z$proportional_cost)),
+        tagList(
+          p45_table("Disaggregated plan (whole units)", rbind(table, total), 0,
+                    note = "Units are rounded so that each row still adds up to the aggregate plan of the period."),
+          p45_table("Square-root shares", s, 2,
+                    note = "Share = square-root weight / sum of weights. Setup cost assumes one run of the average period quantity.")),
+        function() {
+          cols <- p45_colours(ncol(z$units))
+          par(mar = c(4.5, 5, 2.7, 1.3))
+          barplot(t(z$units), col = cols, border = NA, ylab = "Units", names.arg = rownames(z$units),
+                  main = "Aggregate plan by product family", ylim = c(0, 1.25 * max(rowSums(z$units))))
+          legend("top", legend = colnames(z$units), fill = cols, border = NA, bty = "n", horiz = ncol(z$units) <= 5, cex = 0.85)
+        },
+        table)
+    }, "disaggregated_plan.csv")
   })
 }
